@@ -4,6 +4,7 @@ import { approvalSource, holdings, tokenInfo, txReader, verifySignature } from "
 import { Bot } from "./handlers.ts";
 import { fetchPage } from "./page.ts";
 import { Store } from "./store.ts";
+import { formatAlert, watchStep } from "./watch.ts";
 
 // Long-polling Telegram bot. Config in .env next to package.json (never committed).
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -67,6 +68,7 @@ await tg("setMyCommands", {
     { command: "url", description: "Scan a web page as an agent reads it" },
     { command: "tx", description: "Explain a transaction before you sign it" },
     { command: "approvals", description: "Open token approvals on a wallet" },
+    { command: "watch", description: "Alert me on risky approvals from my wallet" },
     { command: "me", description: "Your tier and scans left" },
     { command: "guard", description: "Group admins: auto-check links and token addresses" },
     { command: "link", description: "Link a wallet for the holder tier" },
@@ -75,6 +77,30 @@ await tg("setMyCommands", {
 });
 const me = await tg<{ username: string }>("getMe", {});
 console.log(`yusa-bot @${me.username} running`);
+
+const WATCH_EVERY_MS = 30_000;
+const watchSrc = approvalSource();
+async function watchLoop() {
+  if (!watchSrc) return;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, WATCH_EVERY_MS));
+    try {
+      const users = bot.watched();
+      const from = store.state.watchFrom ? BigInt(store.state.watchFrom) : await watchSrc.head();
+      const { alerts, next } = await watchStep(users.map((u) => u.address), from, watchSrc);
+      for (const a of alerts) {
+        for (const u of users.filter((x) => x.address.toLowerCase() === a.owner.toLowerCase())) {
+          await send(u.userId, formatAlert(a)).catch((e) => console.error(new Date().toISOString(), "watch send", why(e)));
+        }
+      }
+      store.state.watchFrom = next.toString();
+      store.save();
+    } catch (e) {
+      console.error(new Date().toISOString(), "watch", why(e));
+    }
+  }
+}
+void watchLoop();
 
 for (;;) {
   let updates: Update[] = [];

@@ -166,22 +166,26 @@ export function approvalSource(): ApprovalSource | null {
     const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
     return (await res.json()) as { result?: unknown; error?: { message: string } };
   };
+  const query = async (owners: Address[], from: bigint, to: bigint) => {
+    const topic1 = owners.map((o) => "0x" + o.slice(2).toLowerCase().padStart(64, "0"));
+    const j = await post("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [APPROVAL_TOPICS, topic1] }]);
+    if (j.error) {
+      // Alchemy names a range that fits; any other error is real.
+      const hint = j.error.message.match(/\[(0x[0-9a-f]+),\s*(0x[0-9a-f]+)\]/i);
+      if (/size exceeded|10K logs|too many|more than/i.test(j.error.message)) throw new TooManyLogs(hint ? BigInt(hint[2]) : undefined);
+      throw new Error(j.error.message.slice(0, 160));
+    }
+    return j.result as Log[];
+  };
   return {
     head: () => client.getBlockNumber(),
-    async logs(owner, from, to) {
-      const j = await post("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [APPROVAL_TOPICS, "0x" + owner.slice(2).toLowerCase().padStart(64, "0")] }]);
-      if (j.error) {
-        // Alchemy names a range that fits; any other error is real.
-        const hint = j.error.message.match(/\[(0x[0-9a-f]+),\s*(0x[0-9a-f]+)\]/i);
-        if (/size exceeded|10K logs|too many|more than/i.test(j.error.message)) throw new TooManyLogs(hint ? BigInt(hint[2]) : undefined);
-        throw new Error(j.error.message.slice(0, 160));
-      }
-      return j.result as Log[];
-    },
+    logs: (owner, from, to) => query([owner], from, to),
+    logsFor: query,
     call: async (to, data) => (await client.call({ to, data })).data ?? "0x",
     isContract: async (a) => {
       const code = await client.getCode({ address: a });
-      return !!code && code !== "0x";
+      // EIP-7702 delegated accounts carry 0xef0100 + target, but a private key still controls them.
+      return !!code && code !== "0x" && !code.toLowerCase().startsWith("0xef0100");
     },
   };
 }

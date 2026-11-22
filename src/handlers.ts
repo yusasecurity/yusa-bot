@@ -117,10 +117,13 @@ export class Bot {
         return this.link(ctx, arg);
       case "verify":
         return this.verify(ctx, arg);
+      case "watch":
+        return this.watchCommand(ctx, arg.toLowerCase());
       case "unlink": {
         const u = this.store.user(ctx.userId);
         delete u.address;
         delete u.linkedAt;
+        delete u.watch;
         this.store.save();
         return "Wallet unlinked. You are on the free tier.";
       }
@@ -142,6 +145,7 @@ export class Bot {
       "/url <link>  fetch a web page and scan what an agent would read from it, including comments and CSS-hidden text",
       "/tx <hash>  explain what a Robinhood Chain transaction does to your tokens. Before signing: /tx <contract> <calldata>",
       "/approvals <wallet>  list token approvals still open on a wallet, and flag unlimited ones and approvals to plain wallets",
+      "/watch on  message me when my linked wallet approves a plain wallet to spend its tokens (the drainer pattern)",
       "/me  your tier and scans left today",
       "/guard on  (group admins) check every token address, link and hidden text members post; the bot stays quiet unless something is wrong",
       "/link <wallet>  link a wallet to get the holder tier",
@@ -288,6 +292,39 @@ export class Bot {
     }
   }
 
+  /** Linked wallets with alerts on, as { userId, address }. Private chat id equals user id. */
+  watched(): { userId: number; address: Address }[] {
+    return Object.entries(this.store.state.users)
+      .filter(([, u]) => u.watch && u.address)
+      .map(([id, u]) => ({ userId: Number(id), address: getAddress(u.address!) }));
+  }
+
+  private watchCommand(ctx: Ctx, arg: string): string {
+    if (!ctx.private) return "Turn on approval alerts in a private chat with the bot.";
+    const u = this.store.user(ctx.userId);
+    if (arg === "" || arg === "status") {
+      if (!u.address) return "Approval alerts need a linked wallet: /link <wallet>, then /watch on.";
+      return u.watch ? `Approval alerts are ON for ${u.address}. /watch off to stop.` : `Approval alerts are OFF. /watch on to get a message when ${u.address} approves something risky.`;
+    }
+    if (arg !== "on" && arg !== "off") return "Usage: /watch on | off | status";
+    if (arg === "off") {
+      delete u.watch;
+      this.store.save();
+      return "Approval alerts are OFF.";
+    }
+    if (!u.address) return "Link the wallet first so only its owner gets its alerts: /link <wallet>, then /watch on.";
+    if (!this.chain.approvals) return "Approval checks are switched off on this bot right now.";
+    u.watch = true;
+    this.store.save();
+    return [
+      `Approval alerts are ON for ${u.address}.`,
+      "",
+      "I message you within a minute when this wallet approves a plain wallet to spend its tokens, the drainer pattern. Approvals to contracts (DEX routers, Permit2) and revokes stay quiet.",
+      "",
+      "This reads public chain data only. Run /approvals to see what is already open.",
+    ].join("\n");
+  }
+
   private async guardCommand(ctx: Ctx, arg: string): Promise<string> {
     if (ctx.private || ctx.chatId === undefined) return "Add me to a group, then a group admin sends /guard on there.";
     const g = this.store.group(ctx.chatId);
@@ -402,6 +439,7 @@ export class Bot {
       if (id !== String(ctx.userId) && other.address?.toLowerCase() === c.address.toLowerCase()) {
         delete other.address;
         delete other.linkedAt;
+        delete other.watch;
       }
     }
     const u = this.store.user(ctx.userId);

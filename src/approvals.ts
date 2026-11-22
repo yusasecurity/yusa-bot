@@ -1,9 +1,9 @@
 import { decodeFunctionResult, encodeFunctionData, formatUnits, getAddress, parseAbi, type Address, type Hex } from "viem";
 
-const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
-const APPROVAL_FOR_ALL = "0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31";
+export const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
+export const APPROVAL_FOR_ALL = "0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31";
 const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const UNLIMITED = 2n ** 128n;
+export const UNLIMITED = 2n ** 128n;
 
 const abi = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -18,12 +18,17 @@ const abi = parseAbi([
 export interface Log {
   address: Address;
   topics: Hex[];
+  data?: Hex;
+  transactionHash?: Hex;
+  blockNumber?: Hex;
 }
 
 export interface ApprovalSource {
   head(): Promise<bigint>;
   /** Approval and ApprovalForAll logs for `owner` in [from, to]. Throws TooManyLogs with a range that fits. */
   logs(owner: Address, from: bigint, to: bigint): Promise<Log[]>;
+  /** Same logs for several owners in one query (topic1 OR-list); used by /watch. */
+  logsFor?(owners: Address[], from: bigint, to: bigint): Promise<Log[]>;
   call(to: Address, data: Hex): Promise<Hex>;
   isContract(a: Address): Promise<boolean>;
 }
@@ -60,7 +65,7 @@ export interface ApprovalReport {
 }
 
 // Contracts whose unlimited approvals are routine. Permit2 verified on Robinhood Chain (code + DOMAIN_SEPARATOR).
-const KNOWN_SPENDERS: Record<string, string> = {
+export const KNOWN_SPENDERS: Record<string, string> = {
   "0x000000000022d473030f116ddee9f6b43ac78ba3": "Permit2 (Uniswap)",
 };
 

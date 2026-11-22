@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 export interface User {
   address?: string;
   linkedAt?: string;
+  /** Alert on risky approvals made by the linked wallet. */
+  watch?: boolean;
   day?: string;
   used?: number;
 }
@@ -19,6 +21,8 @@ export interface State {
   offset: number;
   users: Record<string, User>;
   groups?: Record<string, Group>;
+  /** Next block the approval watcher reads from. */
+  watchFrom?: string;
 }
 
 export class Store {
