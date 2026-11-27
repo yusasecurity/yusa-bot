@@ -4,6 +4,10 @@ export const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200
 export const APPROVAL_FOR_ALL = "0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31";
 const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
 export const UNLIMITED = 2n ** 128n;
+export const PERMIT2: Address = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+// Permit2 events: topic1 owner, topic2 token, topic3 spender, data word 0 = uint160 amount.
+export const PERMIT2_PERMIT = "0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec";
+export const PERMIT2_APPROVAL = "0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b";
 
 const abi = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -29,6 +33,8 @@ export interface ApprovalSource {
   logs(owner: Address, from: bigint, to: bigint): Promise<Log[]>;
   /** Same logs for several owners in one query (topic1 OR-list); used by /watch. */
   logsFor?(owners: Address[], from: bigint, to: bigint): Promise<Log[]>;
+  /** Permit2 Permit / Approval logs for several owners; these grants come from signatures, not approve(). */
+  permit2LogsFor?(owners: Address[], from: bigint, to: bigint): Promise<Log[]>;
   call(to: Address, data: Hex): Promise<Hex>;
   isContract(a: Address): Promise<boolean>;
 }

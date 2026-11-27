@@ -9,7 +9,7 @@ import {
   type Hex,
 } from "viem";
 
-import { TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
+import { PERMIT2, PERMIT2_APPROVAL, PERMIT2_PERMIT, TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
 
 export const FACTORY: Address = "0x7eD598BcEf8bd9Edd8C97A195C6d13f40801EC7e";
 const LOG_WINDOW = 10_000_000n; // public RPC limit per eth_getLogs
@@ -166,9 +166,12 @@ export function approvalSource(): ApprovalSource | null {
     const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
     return (await res.json()) as { result?: unknown; error?: { message: string } };
   };
-  const query = async (owners: Address[], from: bigint, to: bigint) => {
+  const query = async (owners: Address[], from: bigint, to: bigint, permit2 = false) => {
     const topic1 = owners.map((o) => "0x" + o.slice(2).toLowerCase().padStart(64, "0"));
-    const j = await post("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [APPROVAL_TOPICS, topic1] }]);
+    const filter = permit2
+      ? { address: PERMIT2, topics: [[PERMIT2_PERMIT, PERMIT2_APPROVAL], topic1] }
+      : { topics: [APPROVAL_TOPICS, topic1] };
+    const j = await post("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), ...filter }]);
     if (j.error) {
       // Alchemy names a range that fits; any other error is real.
       const hint = j.error.message.match(/\[(0x[0-9a-f]+),\s*(0x[0-9a-f]+)\]/i);
@@ -180,7 +183,8 @@ export function approvalSource(): ApprovalSource | null {
   return {
     head: () => client.getBlockNumber(),
     logs: (owner, from, to) => query([owner], from, to),
-    logsFor: query,
+    logsFor: (owners, from, to) => query(owners, from, to),
+    permit2LogsFor: (owners, from, to) => query(owners, from, to, true),
     call: async (to, data) => (await client.call({ to, data })).data ?? "0x",
     isContract: async (a) => {
       const code = await client.getCode({ address: a });

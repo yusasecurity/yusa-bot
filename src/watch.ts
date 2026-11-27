@@ -1,11 +1,11 @@
 import { getAddress, hexToBigInt, type Address, type Hex } from "viem";
-import { APPROVAL, APPROVAL_FOR_ALL, KNOWN_SPENDERS, UNLIMITED, TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
+import { APPROVAL, APPROVAL_FOR_ALL, KNOWN_SPENDERS, PERMIT2, PERMIT2_APPROVAL, PERMIT2_PERMIT, UNLIMITED, TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
 
 export interface Alert {
   owner: Address;
   token: Address;
   spender: Address;
-  kind: "erc20" | "forAll";
+  kind: "erc20" | "forAll" | "permit2";
   unlimited: boolean;
   spenderIsWallet: boolean;
   tx?: Hex;
@@ -35,22 +35,42 @@ export async function watchStep(owners: Address[], from: bigint, src: ApprovalSo
   if (!owners.length || !src.logsFor || from > head) return { alerts: [], next: head + 1n };
   if (head - from + 1n > MAX_SPAN) from = head + 1n - MAX_SPAN;
 
-  const logs: Log[] = [];
-  for (let i = 0; i < owners.length; i += MAX_OWNERS_PER_QUERY) {
-    const batch = owners.slice(i, i + MAX_OWNERS_PER_QUERY);
+  const read = async (q: (o: Address[], f: bigint, t: bigint) => Promise<Log[]>, batch: Address[]) => {
     try {
-      logs.push(...(await src.logsFor(batch, from, head)));
+      return await q(batch, from, head);
     } catch (e) {
       if (!(e instanceof TooManyLogs)) throw e;
       // Busy window: split once; the halves cover the same range.
       const mid = from + (head - from) / 2n;
-      logs.push(...(await src.logsFor(batch, from, mid)), ...(await src.logsFor(batch, mid + 1n, head)));
+      return [...(await q(batch, from, mid)), ...(await q(batch, mid + 1n, head))];
     }
+  };
+  const logs: Log[] = [];
+  for (let i = 0; i < owners.length; i += MAX_OWNERS_PER_QUERY) {
+    const batch = owners.slice(i, i + MAX_OWNERS_PER_QUERY);
+    logs.push(...(await read(src.logsFor.bind(src), batch)));
+    if (src.permit2LogsFor) logs.push(...(await read(src.permit2LogsFor.bind(src), batch)));
   }
 
   const candidates: Alert[] = [];
   for (const l of logs) {
     if (l.topics.length < 3) continue;
+    const isPermit2 = l.address.toLowerCase() === PERMIT2.toLowerCase() && (l.topics[0] === PERMIT2_PERMIT || l.topics[0] === PERMIT2_APPROVAL);
+    if (isPermit2) {
+      if (l.topics.length !== 4) continue;
+      const amt = l.data && l.data !== "0x" ? hexToBigInt(l.data.slice(0, 66) as Hex) : 0n;
+      if (amt === 0n) continue;
+      candidates.push({
+        owner: getAddress("0x" + l.topics[1].slice(26)),
+        token: getAddress("0x" + l.topics[2].slice(26)),
+        spender: getAddress("0x" + l.topics[3].slice(26)),
+        kind: "permit2",
+        unlimited: amt >= UNLIMITED,
+        spenderIsWallet: false,
+        tx: l.transactionHash,
+      });
+      continue;
+    }
     const isForAll = l.topics[0] === APPROVAL_FOR_ALL;
     if (!isForAll && !(l.topics[0] === APPROVAL && l.topics.length === 3)) continue;
     const raw = l.data && l.data !== "0x" ? hexToBigInt(l.data.slice(0, 66) as Hex) : 0n;
@@ -93,10 +113,13 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 export function formatAlert(a: Alert): string {
   const what = a.kind === "forAll" ? `all tokens of ${short(a.token)}` : a.unlimited ? `unlimited ${short(a.token)}` : `part of your ${short(a.token)}`;
+  const head = a.kind === "permit2"
+    ? `A Permit2 permission from your wallet ${short(a.owner)} was just used: ${a.spender} may now spend ${a.unlimited ? "unlimited" : "part of your"} ${short(a.token)} through Permit2. These come from a signature, so you may not have sent a transaction.`
+    : `Your wallet ${short(a.owner)} just approved ${what} to ${a.spender}.`;
   return [
     "YUSA approval alert",
     "",
-    `Your wallet ${short(a.owner)} just approved ${what} to ${a.spender}.`,
+    head,
     "That spender is a plain WALLET, not a contract. This is how drainers take tokens. If you did not mean to, revoke it now at revoke.cash and move funds to a new wallet.",
     a.tx ? `Tx: ${a.tx}` : "",
     "",

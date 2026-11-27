@@ -26,18 +26,22 @@ const approve = (owner: Address, spender: Address, n: bigint, block: bigint): Lo
 const forAll = (owner: Address, op: Address, on: boolean, block: bigint): Log & { block: bigint } =>
   ({ address: TOKEN, topics: [FOR_ALL, pad(owner), pad(op)], data: amount(on ? 1n : 0n), block });
 
-function source(logs: (Log & { block: bigint })[], head = 1_000n, maxPerQuery = Infinity) {
+function source(logs: (Log & { block: bigint })[], head = 1_000n, maxPerQuery = Infinity, p2: (Log & { block: bigint })[] = []) {
   const queries: { owners: Address[]; from: bigint; to: bigint }[] = [];
+  const pick = (list: (Log & { block: bigint })[], owners: Address[], from: bigint, to: bigint) => {
+    const set = new Set(owners.map((o) => pad(o)));
+    return list.filter((l) => l.block >= from && l.block <= to && set.has(l.topics[1]));
+  };
   const src: ApprovalSource = {
     head: async () => head,
     logs: async () => [],
     logsFor: async (owners, from, to) => {
       queries.push({ owners, from, to });
-      const set = new Set(owners.map((o) => pad(o)));
-      const hit = logs.filter((l) => l.block >= from && l.block <= to && set.has(l.topics[1]));
+      const hit = pick(logs, owners, from, to);
       if (hit.length > maxPerQuery) throw new TooManyLogs();
       return hit;
     },
+    permit2LogsFor: async (owners, from, to) => pick(p2, owners, from, to),
     call: async () => "0x",
     isContract: async (a) => [DEX.toLowerCase(), PERMIT2.toLowerCase(), TOKEN.toLowerCase()].includes(a.toLowerCase()),
   };
@@ -81,6 +85,27 @@ test("watch: a failed code lookup keeps the window for the next poll instead of 
   const second = await watchStep([ME], first.next, src);
   assert.equal(second.alerts.length, 1);
   assert.match(formatAlert(second.alerts[0]), /approved unlimited/);
+});
+
+test("watch: a Permit2 grant to a wallet alerts; to a router, or with amount 0, it stays quiet", async () => {
+  const P2_PERMIT = "0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec" as Hex;
+  const P2_APPROVAL = "0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b" as Hex;
+  const p2 = (topic: Hex, spender: Address, n: bigint, block: bigint): Log & { block: bigint } =>
+    ({ address: PERMIT2, topics: [topic, pad(ME), pad(TOKEN), pad(spender)], data: (amount(n) + "0".repeat(64)) as Hex, transactionHash: pad("0x" + block.toString(16)), block });
+  const { src } = source([], 1_000n, Infinity, [
+    p2(P2_PERMIT, DRAINER, 2n ** 160n - 1n, 910n),
+    p2(P2_APPROVAL, DEX, 2n ** 160n - 1n, 911n),
+    p2(P2_APPROVAL, DRAINER, 0n, 912n),
+  ]);
+  const { alerts } = await watchStep([ME], 900n, src);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].kind, "permit2");
+  assert.equal(alerts[0].token.toLowerCase(), TOKEN.toLowerCase(), "token comes from topic 2, not the Permit2 address");
+  assert.equal(alerts[0].unlimited, true);
+  const out = formatAlert(alerts[0]);
+  assert.match(out, /Permit2 permission/);
+  assert.match(out, /from a signature/);
+  assert.match(out, /plain WALLET/);
 });
 
 test("watch: setApprovalForAll to a wallet alerts", async () => {
