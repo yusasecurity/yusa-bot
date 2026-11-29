@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { getAddress } from "viem";
 import { approvalSource, holdings, tokenInfo, txReader, verifySignature } from "./chain.ts";
-import { Bot } from "./handlers.ts";
+import { Bot, type Button } from "./handlers.ts";
 import { fetchPage } from "./page.ts";
 import { Store } from "./store.ts";
 import { formatAlert, watchStep } from "./watch.ts";
@@ -42,13 +42,19 @@ function why(e: unknown): string {
 }
 
 // Plain text only: no parse_mode, so scanned content cannot inject Telegram markup.
-async function send(chatId: number, text: string, replyTo?: number) {
+async function send(chatId: number, text: string, replyTo?: number, buttons?: Button[][] | null) {
   for (let i = 0; i < text.length; i += 4000) {
-    await tg("sendMessage", { chat_id: chatId, text: text.slice(i, i + 4000), disable_web_page_preview: true, reply_parameters: replyTo && i === 0 ? { message_id: replyTo, allow_sending_without_reply: true } : undefined });
+    const last = i + 4000 >= text.length;
+    await tg("sendMessage", {
+      chat_id: chatId, text: text.slice(i, i + 4000), disable_web_page_preview: true,
+      reply_parameters: replyTo && i === 0 ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
+      reply_markup: last && buttons?.length ? { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) } : undefined,
+    });
   }
 }
 
-type Update = { update_id: number; message?: { message_id: number; chat: { id: number; type: string }; from?: { id: number; is_bot: boolean }; text?: string; caption?: string; sender_chat?: { id: number } } };
+type Message = { message_id: number; chat: { id: number; type: string }; from?: { id: number; is_bot: boolean }; text?: string; caption?: string; sender_chat?: { id: number } };
+type Update = { update_id: number; message?: Message; callback_query?: { id: string; from: { id: number; is_bot: boolean }; message?: Message; data?: string } };
 
 const adminCache = new Map<string, { ok: boolean; at: number }>();
 async function isAdmin(chatId: number, userId: number): Promise<boolean> {
@@ -105,7 +111,7 @@ void watchLoop();
 for (;;) {
   let updates: Update[] = [];
   try {
-    updates = await tg<Update[]>("getUpdates", { offset: store.state.offset, timeout: POLL_TIMEOUT_S, allowed_updates: ["message"] });
+    updates = await tg<Update[]>("getUpdates", { offset: store.state.offset, timeout: POLL_TIMEOUT_S, allowed_updates: ["message", "callback_query"] });
   } catch (e) {
     console.error(new Date().toISOString(), "poll", why(e));
     await new Promise((r) => setTimeout(r, 5000));
@@ -113,6 +119,19 @@ for (;;) {
   }
   for (const u of updates) {
     store.state.offset = u.update_id + 1;
+    const cq = u.callback_query;
+    if (cq) {
+      // Buttons only ever appear in private chats; ignore taps from anywhere else.
+      const chat = cq.message?.chat;
+      try {
+        const out = chat?.type === "private" && cq.data && !cq.from.is_bot ? await bot.press({ userId: cq.from.id, private: true }, cq.data) : null;
+        await tg("answerCallbackQuery", { callback_query_id: cq.id });
+        if (out && chat) await send(chat.id, out, undefined, bot.lastButtons);
+      } catch (e) {
+        console.error(new Date().toISOString(), "press", why(e));
+      }
+      continue;
+    }
     const msg = u.message;
     const text = msg?.text ?? msg?.caption;
     if (!msg || !text || !msg.from || msg.from.is_bot) continue;
@@ -126,7 +145,7 @@ for (;;) {
         chatId: priv ? undefined : msg.chat.id,
         isAdmin: priv ? undefined : () => (anonAdmin ? Promise.resolve(true) : isAdmin(msg.chat.id, msg.from!.id)),
       }, text);
-      if (out) await send(msg.chat.id, out, msg.message_id);
+      if (out) await send(msg.chat.id, out, msg.message_id, bot.lastButtons);
     } catch (e) {
       console.error(new Date().toISOString(), "handle", why(e));
       await send(msg.chat.id, "Something went wrong on our side. Try again in a minute.", msg.message_id).catch(() => {});

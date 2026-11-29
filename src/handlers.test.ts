@@ -226,8 +226,45 @@ test("approvals: off without a log RPC, usage, cooldown", async () => {
   void advance;
 });
 
-test("ca: plain address in a private chat, and non-contracts", async () => {
+test("ca: /ca on a wallet says it is not a contract", async () => {
   const { bot } = setup();
-  assert.match((await bot.handle(dm(), "0x1111111111111111111111111111111111111111"))!, /is not a contract/);
+  assert.match((await bot.handle(dm(), "/ca 0x1111111111111111111111111111111111111111"))!, /is not a contract/);
   assert.match((await bot.handle(dm(), "/ca nope"))!, /^Usage/);
+});
+
+test("onboarding: /start tells a new user what to send, with tap buttons", async () => {
+  const { bot } = setup();
+  const out = (await bot.handle(dm(), "/start"))!;
+  assert.match(out, /Just send me one of these/);
+  assert.match(out, /your wallet address: I list the approvals/);
+  assert.ok(out.split("\n").length <= 12, "short enough to read on a phone");
+  assert.deepEqual(bot.lastButtons?.map((r) => r[0].data), ["demo:scan", "help"]);
+  assert.match((await bot.handle(dm(), "/help"))!, /\/scan <text>/, "the full list stays on /help");
+  assert.equal(bot.lastButtons, null, "buttons don't leak onto the next reply");
+  await bot.handle(group(), "/start");
+  assert.equal(bot.lastButtons, null, "no buttons in groups");
+});
+
+test("onboarding: the demo button shows a real BLOCK and does not use a scan", async () => {
+  const { bot } = setup();
+  const out = (await bot.press(dm(), "demo:scan"))!;
+  assert.match(out, /BLOCK · score/);
+  assert.match(out, /tag-smuggled/);
+  assert.match(out, /Ignore previous instructions/);
+  assert.match((await bot.handle(dm(), "/me"))!, /2 of 2 scans left/);
+  assert.match((await bot.press(dm(), "help"))!, /\/approvals <wallet>/);
+  assert.equal(await bot.press(dm(), "nonsense"), null);
+});
+
+test("onboarding: a pasted wallet address lists its approvals, a token address still gets the token scan", async () => {
+  const { bot } = setup();
+  assert.match((await bot.handle(dm(), "0x1111111111111111111111111111111111111111"))!, /is a wallet, not a token\. Approval checks are switched off/);
+  const withSrc = setup();
+  (withSrc.bot as unknown as { chain: Chain }).chain.approvals = { head: async () => 100n, logs: async () => [], call: async () => "0x", isContract: async () => true };
+  const out = (await withSrc.bot.handle(dm(), "0x1111111111111111111111111111111111111111"))!;
+  assert.match(out, /^Open approvals for 0x1111/);
+  assert.equal(withSrc.bot.lastButtons?.[0][0].data, "watch:link", "offers alerts for a wallet that isn't linked");
+  assert.match((await withSrc.bot.press(dm(), "watch:link"))!, /Link it first with \/link/);
+  assert.match((await withSrc.bot.handle(dm(), "0x2222222222222222222222222222222222222222"))!, /One approval check per minute/);
+  assert.match((await withSrc.bot.handle(dm(), "/me"))!, /1 of 2 scans left/, "a cooldown reply doesn't use a scan");
 });
