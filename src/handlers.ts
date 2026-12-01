@@ -14,6 +14,8 @@ export interface Config {
   freePerDay: number;
   holderPerDay: number;
   linkPage: string;
+  /** Without it no Share buttons are shown; the transport fills it from getMe. */
+  botUsername?: string;
 }
 
 export interface Chain {
@@ -52,7 +54,15 @@ function looksLikeSeed(text: string): boolean {
 
 export interface Button {
   text: string;
-  data: string;
+  /** Callback payload for a tap handled by `press`. */
+  data?: string;
+  /** Opens a link instead of calling back. */
+  url?: string;
+}
+
+/** Telegram's share sheet: lets the user forward a one-tap scan link to any chat. */
+function shareButton(label: string, link: string, text: string): Button {
+  return { text: label, url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}` };
 }
 
 // Unicode TAG characters: invisible in any font, read in full by a model.
@@ -100,8 +110,12 @@ export class Bot {
     }
 
     switch (cmd) {
-      case "start":
+      case "start": {
+        // Deep link t.me/<bot>?start=ca_0x… : Telegram sends "/start ca_0x…" when the user taps Start.
+        const deep = arg.match(/^(ca|w)_(0x[0-9a-fA-F]{40})$/);
+        if (deep && ctx.private) return deep[1] === "ca" ? this.metered(ctx, () => this.ca(deep[2], ctx)) : this.address(ctx, deep[2]);
         return this.welcome(ctx);
+      }
       case "help":
         return this.help();
       case "scan":
@@ -109,7 +123,7 @@ export class Bot {
         return this.metered(ctx, () => this.scanText(arg));
       case "ca":
         if (!isAddress(arg, { strict: false })) return "Usage: /ca <0x token address>";
-        return this.metered(ctx, () => this.ca(arg));
+        return this.metered(ctx, () => this.ca(arg, ctx));
       case "url":
         if (!/^https?:\/\/\S+$/i.test(arg)) return "Usage: /url <https://link>\nOr in a private chat, just send the link.";
         return this.metered(ctx, () => this.url(arg));
@@ -179,17 +193,21 @@ export class Bot {
     try {
       isToken = (await this.chain.tokenInfo(a)).contract;
     } catch {
-      return this.metered(ctx, () => this.ca(a));
+      return this.metered(ctx, () => this.ca(a, ctx));
     }
-    if (isToken) return this.metered(ctx, () => this.ca(a));
+    if (isToken) return this.metered(ctx, () => this.ca(a, ctx));
     if (!this.chain.approvals) return `${a} is a wallet, not a token. Approval checks are switched off on this bot right now.`;
     const last = this.lastApprovals.get(ctx.userId) ?? 0;
     if (this.now() - last < APPROVALS_COOLDOWN_MS) return `${a} is a wallet. One approval check per minute; try again in ${Math.ceil((APPROVALS_COOLDOWN_MS - (this.now() - last)) / 1000)} s.`;
     this.lastApprovals.set(ctx.userId, this.now());
     const out = await this.metered(ctx, () => this.approvals(a));
     const u = this.store.user(ctx.userId);
-    if (ctx.private && u.address?.toLowerCase() !== a.toLowerCase()) {
-      this.lastButtons = [[{ text: "Alert me on this wallet", data: "watch:link" }]];
+    if (ctx.private && out.startsWith("Open approvals for")) {
+      this.lastButtons = [];
+      if (u.address?.toLowerCase() !== a.toLowerCase()) this.lastButtons.push([{ text: "Alert me on this wallet", data: "watch:link" }]);
+      // The link carries no address: it opens the bot so a friend checks their own wallet.
+      if (this.cfg.botUsername) this.lastButtons.push([shareButton("Tell a friend to check theirs", `https://t.me/${this.cfg.botUsername}`, "Paste your wallet address here to see who can still spend your tokens. Read-only, never asks you to sign.")]);
+      if (!this.lastButtons.length) this.lastButtons = null;
     }
     return out;
   }
@@ -284,7 +302,18 @@ export class Bot {
     return Promise.resolve(report(scan(text)));
   }
 
-  private async ca(address: string): Promise<string> {
+  /** `ctx` is passed for a user's own request, so the reply can carry a Share button; guard checks omit it. */
+  private async ca(address: string, ctx?: Ctx): Promise<string> {
+    const out = await this.caReport(address);
+    // Only a real scan result is worth sharing, not an error or "not a contract".
+    if (ctx?.private && this.cfg.botUsername && /(^|\n)(ALLOW|REVIEW|BLOCK) · score/.test(out)) {
+      const a = getAddress(address);
+      this.lastButtons = [[shareButton("Share this scan", `https://t.me/${this.cfg.botUsername}?start=ca_${a}`, "What an AI agent would read about this token, scanned for hidden instructions:")]];
+    }
+    return out;
+  }
+
+  private async caReport(address: string): Promise<string> {
     let info: TokenInfo;
     try {
       info = await this.chain.tokenInfo(address);

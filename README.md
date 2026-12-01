@@ -10,10 +10,19 @@ Telegram bot for [YUSA](https://github.com/yusasecurity/yusa), the prompt-inject
 | `/tx <hash>` | Explains what a Robinhood Chain transaction does to your tokens: approvals (flags unlimited ones and approvals to a plain wallet, the drainer pattern), transfers, setApprovalForAll, permit and Permit2. Before signing: `/tx <contract> <calldata>`. Reads calldata only; it does not simulate. |
 | `/approvals <wallet>` | Lists token approvals still open on a wallet, grouped by spender: approvals to a plain wallet (the drainer pattern) first, then unlimited ones to unknown contracts, then routine ones like Permit2. Reads the live allowance, so revoked approvals are not listed. Says how much history it covered. Needs `LOGS_RPC_URL`. One per user per minute. |
 | `/guard on` | Group admins: the bot checks every token address, link and transaction hash members post, plus text hidden in a message, and warns about pasted private keys or seed phrases. It only replies when something looks wrong. Needs Group Privacy off in @BotFather, or the bot as a group admin. 200 checks per group per day. |
+| `/watch on` | Messages you when your linked wallet approves a plain wallet to spend its tokens, by `approve`, `setApprovalForAll` or a Permit2 signature. Approvals to contracts and revokes stay quiet. Needs a linked wallet and `LOGS_RPC_URL`. |
 | `/me` | Your tier and scans left today. |
 | `/link <wallet>` | Links a wallet for the holder tier. |
 
+In a private chat you can skip the commands: send a token address, a wallet address, a link, a transaction hash or any text.
+
 Free: 5 scans a day. Holding the configured amount of $YUSA in a linked wallet raises the limit. YUSA itself stays free and open source; holding the token is not required to use it.
+
+## Sharing a scan
+
+A token scan in a private chat comes with a **Share this scan** button. It opens Telegram's share sheet with a link of the form `t.me/<bot>?start=ca_<address>`. Whoever opens it gets a fresh scan of that token, counted against their own daily limit, so a shared result can't go stale or be faked. Only `ca_` and `w_` followed by a 40-hex address are accepted; anything else shows the normal welcome.
+
+A wallet check comes with **Tell a friend to check theirs**. That link opens the bot and nothing else: your wallet address is never put in a shared link or its text.
 
 ## Wallet linking
 

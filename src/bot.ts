@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { getAddress } from "viem";
 import { approvalSource, holdings, tokenInfo, txReader, verifySignature } from "./chain.ts";
-import { Bot, type Button } from "./handlers.ts";
+import { Bot, type Button, type Config } from "./handlers.ts";
 import { fetchPage } from "./page.ts";
 import { Store } from "./store.ts";
 import { formatAlert, watchStep } from "./watch.ts";
@@ -17,13 +17,14 @@ if (!TOKEN) throw new Error("TELEGRAM_BOT_TOKEN missing in .env");
 const API = `https://api.telegram.org/bot${TOKEN}`;
 
 const store = new Store(ROOT + "data/state.json");
-const bot = new Bot(store, { tokenInfo, holdings, verifySignature, fetchPage: (u) => fetchPage(u), tx: txReader, approvals: approvalSource() }, {
+const config: Config = {
   gatingToken: getAddress(process.env.YUSA_TOKEN || "0x1fb8D9A8d1CEEB4C8d3C766C19a9473e53A43B0C"),
   minHold: Number(process.env.YUSA_MIN_HOLD || 100_000),
   freePerDay: Number(process.env.FREE_PER_DAY || 5),
   holderPerDay: Number(process.env.HOLDER_PER_DAY || 300),
   linkPage: process.env.LINK_PAGE || "https://yusasecurity.xyz/link.html",
-});
+};
+const bot = new Bot(store, { tokenInfo, holdings, verifySignature, fetchPage: (u) => fetchPage(u), tx: txReader, approvals: approvalSource() }, config);
 
 const POLL_TIMEOUT_S = 50;
 
@@ -48,7 +49,7 @@ async function send(chatId: number, text: string, replyTo?: number, buttons?: Bu
     await tg("sendMessage", {
       chat_id: chatId, text: text.slice(i, i + 4000), disable_web_page_preview: true,
       reply_parameters: replyTo && i === 0 ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
-      reply_markup: last && buttons?.length ? { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) } : undefined,
+      reply_markup: last && buttons?.length ? { inline_keyboard: buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data }))) } : undefined,
     });
   }
 }
@@ -82,6 +83,8 @@ await tg("setMyCommands", {
   ],
 });
 const me = await tg<{ username: string }>("getMe", {});
+// Share buttons build t.me/<username> links, so they only appear once the name is known.
+config.botUsername = me.username;
 console.log(`yusa-bot @${me.username} running`);
 
 const WATCH_EVERY_MS = 30_000;
