@@ -248,7 +248,7 @@ export class Bot {
       "/url <link>  fetch a web page and scan what an agent would read from it, including comments and CSS-hidden text",
       "/tx <hash>  explain what a Robinhood Chain transaction does to your tokens. Before signing: /tx <contract> <calldata>",
       "/approvals <wallet>  list token approvals still open on a wallet, and flag unlimited ones and approvals to plain wallets",
-      "/watch on  message me when my linked wallet approves a plain wallet to spend its tokens (the drainer pattern)",
+      "/watch on  message me when my linked wallet approves a plain wallet (the drainer pattern), plus a once-a-day summary of risky approvals still open",
       "/me  your tier and scans left today",
       "/guard on  (group admins) check every token address, link and hidden text members post; the bot stays quiet unless something is wrong",
       "/link <wallet>  link a wallet to get the holder tier",
@@ -429,11 +429,14 @@ export class Bot {
     if (!u.address) return "Link the wallet first so only its owner gets its alerts: /link <wallet>, then /watch on.";
     if (!this.chain.approvals) return "Approval checks are switched off on this bot right now.";
     u.watch = true;
+    delete u.digestDay;
     this.store.save();
     return [
       `Approval alerts are ON for ${u.address}.`,
       "",
       "I message you within a minute when this wallet approves a plain wallet to spend its tokens, the drainer pattern. Approvals to contracts (DEX routers, Permit2) and revokes stay quiet.",
+      "",
+      "Once a day I also send a short summary of the risky approvals still open on this wallet, and stay quiet if there are none.",
       "",
       "This reads public chain data only. Run /approvals to see what is already open.",
     ].join("\n");

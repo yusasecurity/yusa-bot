@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { getAddress } from "viem";
+import { openApprovals } from "./approvals.ts";
 import { approvalSource, holdings, tokenInfo, txReader, verifySignature } from "./chain.ts";
 import { Bot, type Button, type Config } from "./handlers.ts";
 import { fetchPage } from "./page.ts";
 import { Store } from "./store.ts";
-import { formatAlert, watchStep } from "./watch.ts";
+import { formatAlert, formatDigest, watchStep } from "./watch.ts";
 
 // Long-polling Telegram bot. Config in .env next to package.json (never committed).
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -110,6 +111,32 @@ async function watchLoop() {
   }
 }
 void watchLoop();
+
+// Once a day per watched wallet: the standing picture of approvals still open, reusing /approvals.
+// Live grants stream through watchLoop; this catches what was already there and what unlimited piles up.
+const DIGEST_EVERY_MS = 5 * 60_000;
+const today = () => new Date().toISOString().slice(0, 10);
+async function digestLoop() {
+  if (!watchSrc) return;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, DIGEST_EVERY_MS));
+    const day = today();
+    for (const u of bot.watched()) {
+      const user = store.state.users[String(u.userId)];
+      if (!user || user.digestDay === day) continue;
+      try {
+        const report = await openApprovals(u.address, watchSrc);
+        const out = formatDigest(u.address, report);
+        if (out) await send(u.userId, out).catch((e) => console.error(new Date().toISOString(), "digest send", why(e)));
+        user.digestDay = day;
+        store.save();
+      } catch (e) {
+        console.error(new Date().toISOString(), "digest", why(e));
+      }
+    }
+  }
+}
+void digestLoop();
 
 for (;;) {
   let updates: Update[] = [];

@@ -4,8 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
-import { TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
-import { formatAlert, MAX_SPAN, watchStep } from "./watch.ts";
+import { TooManyLogs, type ApprovalReport, type ApprovalSource, type Log, type OpenApproval } from "./approvals.ts";
+import { formatAlert, formatDigest, MAX_SPAN, watchStep } from "./watch.ts";
 import { Bot, type Chain } from "./handlers.ts";
 import { Store } from "./store.ts";
 
@@ -145,4 +145,31 @@ test("/watch needs a linked wallet in a private chat, and unlink turns it off", 
   assert.match((await bot.handle({ userId: 7, private: true }, "/watch"))!, /ON for/);
   await bot.handle({ userId: 7, private: true }, "/unlink");
   assert.deepEqual(bot.watched(), []);
+});
+
+const report = (open: OpenApproval[]): ApprovalReport =>
+  ({ open, scannedFrom: 0n, head: 1_000n, historyComplete: true, pairsChecked: open.length, pairsSeen: open.length });
+
+test("digest: a clean wallet is never messaged", () => {
+  assert.equal(formatDigest(ME, report([])), null);
+  assert.equal(
+    formatDigest(ME, report([{ token: TOKEN, spender: DEX, kind: "erc20", amount: 5n, unlimited: false, spenderIsWallet: false }])),
+    null,
+    "a limited approval to a contract is not worth a nudge",
+  );
+});
+
+test("digest: lists plain-wallet grants and unlimited contract approvals, skips known spenders", () => {
+  const out = formatDigest(ME, report([
+    { token: TOKEN, spender: DRAINER, kind: "erc20", amount: MAX, symbol: "YUSA", unlimited: true, spenderIsWallet: true },
+    { token: TOKEN, spender: DEX, kind: "erc20", amount: MAX, unlimited: true, spenderIsWallet: false },
+    { token: TOKEN, spender: PERMIT2, kind: "erc20", amount: MAX, unlimited: true, spenderIsWallet: false },
+  ]));
+  assert.ok(out);
+  assert.match(out!, /1 approval to a plain WALLET/);
+  assert.match(out!, new RegExp(DRAINER));
+  assert.match(out!, /all of|unlimited \$YUSA/);
+  assert.match(out!, /1 unlimited approval to other contracts/);
+  assert.doesNotMatch(out!, new RegExp(PERMIT2), "Permit2 is a known spender, not flagged");
+  assert.match(out!, /\/watch off/);
 });

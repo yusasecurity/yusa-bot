@@ -1,5 +1,5 @@
 import { getAddress, hexToBigInt, type Address, type Hex } from "viem";
-import { APPROVAL, APPROVAL_FOR_ALL, KNOWN_SPENDERS, PERMIT2, PERMIT2_APPROVAL, PERMIT2_PERMIT, UNLIMITED, TooManyLogs, type ApprovalSource, type Log } from "./approvals.ts";
+import { APPROVAL, APPROVAL_FOR_ALL, KNOWN_SPENDERS, PERMIT2, PERMIT2_APPROVAL, PERMIT2_PERMIT, UNLIMITED, TooManyLogs, type ApprovalReport, type ApprovalSource, type Log, type OpenApproval } from "./approvals.ts";
 
 export interface Alert {
   owner: Address;
@@ -125,4 +125,41 @@ export function formatAlert(a: Alert): string {
     "",
     "Turn these alerts off with /watch off.",
   ].filter((l, i, arr) => l !== "" || arr[i - 1] !== "").join("\n");
+}
+
+const tokenOf = (o: OpenApproval) => (o.symbol ? "$" + o.symbol : short(o.token));
+
+/**
+ * The once-a-day digest of approvals still open on a watched wallet. Live grants stream through
+ * `formatAlert`; this is the standing picture. Returns null when nothing is worth a nudge, so a clean
+ * wallet is never messaged.
+ */
+export function formatDigest(owner: Address, r: ApprovalReport): string | null {
+  const wallets = r.open.filter((o) => o.spenderIsWallet);
+  const unlimited = r.open.filter((o) => !o.spenderIsWallet && !KNOWN_SPENDERS[o.spender.toLowerCase()] && o.unlimited);
+  if (!wallets.length && !unlimited.length) return null;
+
+  const lines = [
+    "YUSA daily approval check",
+    "",
+    `Still open on your wallet ${short(owner)}:`,
+    "",
+  ];
+  if (wallets.length) {
+    lines.push(`⚠ ${wallets.length} approval${wallets.length === 1 ? "" : "s"} to a plain WALLET, not a contract — the drainer pattern:`);
+    for (const o of wallets.slice(0, 5)) lines.push(`- ${o.spender} can spend ${o.kind === "forAll" ? "all of " + tokenOf(o) : o.unlimited ? "unlimited " + tokenOf(o) : tokenOf(o)}`);
+    if (wallets.length > 5) lines.push(`- …and ${wallets.length - 5} more`);
+    lines.push("");
+  }
+  if (unlimited.length) {
+    lines.push(`${unlimited.length} unlimited approval${unlimited.length === 1 ? "" : "s"} to other contracts — fine if you still use them:`);
+    for (const o of unlimited.slice(0, 5)) lines.push(`- ${short(o.spender)}: unlimited ${tokenOf(o)}`);
+    if (unlimited.length > 5) lines.push(`- …and ${unlimited.length - 5} more`);
+    lines.push("");
+  }
+  lines.push(
+    "Revoke anything you no longer use at revoke.cash. Run /approvals for the full list.",
+    "This is a once-a-day summary; /watch off to stop it.",
+  );
+  return lines.join("\n");
 }

@@ -6,6 +6,8 @@ export interface User {
   linkedAt?: string;
   /** Alert on risky approvals made by the linked wallet. */
   watch?: boolean;
+  /** UTC date (YYYY-MM-DD) the still-open approval digest last ran for this wallet. */
+  digestDay?: string;
   day?: string;
   used?: number;
 }
